@@ -10512,7 +10512,7 @@ renderResults=function(){
   '<label for="g-found">Where did you find this app?</label><select id="g-found">'+opts(['A friend','Instagram','YouTube','Google search','School or college','Somewhere else'])+'</select>'+
   '<label for="g-focus">What do you want to focus on with your food?</label><select id="g-focus">'+opts(['Eating balanced meals','More protein','Saving money','Learning to cook','Just tracking'])+'</select>'+
   '<fieldset><legend>What do you usually eat?</legend>'+['Vegetarian','Eggs','Chicken or meat','Fish','Vegan'].map(x=>'<label><input type="checkbox" value="'+x+'">'+x+'</label>').join('')+'</fieldset>'+
-  '<p class="err" role="alert"></p><button type="submit">Continue</button><p>Your answers are saved only in this browser. No password is needed.</p></form>';
+  '<p class="err" role="alert"></p><button type="submit">Continue</button><p>Your answers are saved to your Fuelio account.</p></form>';
   const others=[...document.body.children].filter(e=>!/^(SCRIPT|STYLE)$/.test(e.tagName));
   others.forEach(e=>e.inert=true);document.body.appendChild(gate);
   const prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
@@ -10660,6 +10660,90 @@ renderResults=function(){
   };
   const place=()=>{if(btn.parentNode!==profile)profile.append(btn);};
   new MutationObserver(place).observe(profile,{childList:true});
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+/* Fuelio cloud save (Supabase) */
+(function(){
+  if(!window.supabase)return; /* offline: app keeps working on this device */
+  const db=window.supabase.createClient('https://aimlbtmruhderuajysog.supabase.co','sb_publishable_yves7RdJ0-dWJtxIpjml3A__iOZTsE5');
+  const META='sb_sync';
+  const keys=()=>Object.keys(localStorage).filter(k=>/^fuelio/.test(k)&&k!=='fuelio2_photos_v1').sort();
+  const snap=()=>{const o={};keys().forEach(k=>o[k]=localStorage.getItem(k));return o;};
+  const hash=o=>{const s=JSON.stringify(Object.keys(o).sort().map(k=>[k,o[k]]));let h=5381;for(let i=0;i<s.length;i++)h=(h*33^s.charCodeAt(i))|0;return s.length+':'+h;};
+  const meta=()=>{try{return JSON.parse(localStorage.getItem(META))||{};}catch(e){return {};}};
+  const clear=()=>{keys().forEach(k=>localStorage.removeItem(k));localStorage.removeItem(META);};
+  const toast=m=>{if(window.showToast)window.showToast(m,'warning');};
+  let uid=null,ready=false,busy=null,stopped=false;
+
+  async function run(){
+    let m=meta();
+    if(m.uid&&m.uid!==uid){clear();location.reload();return false;}
+    const {data:row,error}=await db.from('user_data').select('data,updated_at').eq('user_id',uid).maybeSingle();
+    if(error)throw error;
+    if(stopped)return false;
+    if(row&&row.updated_at!==m.at){
+      const changed=hash(snap())!==hash(row.data);
+      if(changed){keys().forEach(k=>localStorage.removeItem(k));Object.entries(row.data).forEach(([k,v])=>localStorage.setItem(k,v));}
+      localStorage.setItem(META,JSON.stringify({uid,at:row.updated_at,hash:hash(row.data)}));
+      if(changed){stopped=true;location.reload();}
+    }else{
+      const local=snap(),h=hash(local);
+      if(!row||h!==m.hash){
+        const res=await db.from('user_data').upsert({user_id:uid,data:local,updated_at:new Date().toISOString()}).select('updated_at').single();
+        if(res.error)throw res.error;
+        localStorage.setItem(META,JSON.stringify({uid,at:res.data.updated_at,hash:h}));
+      }
+    }
+    ready=true;return true;
+  }
+  function sync(){
+    if(!uid||stopped)return Promise.resolve(false);
+    if(!busy)busy=run().catch(e=>{console.warn('Sync failed',e);return false;}).finally(()=>busy=null);
+    return busy;
+  }
+  setInterval(()=>{if(!ready||hash(snap())!==meta().hash)sync();},4000);
+  document.addEventListener('visibilitychange',()=>sync());
+
+  let box=null;
+  function loginScreen(){
+    if(box)return;
+    box=document.createElement('div');box.id='gate';box.style.zIndex='2147483647';
+    box.innerHTML='<form novalidate><h2>Log in to Fuelio</h2><p>Your data is saved to your account.</p><label for="s-mail">Email</label><input id="s-mail" type="email" autocomplete="email"><label for="s-pass">Password (6+ characters)</label><input id="s-pass" type="password" autocomplete="current-password" style="width:100%;padding:11px 12px;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff;color:#0f172a;font-size:16px"><p class="err" role="alert"></p><button type="submit">Log in</button><button type="button" data-new>Create account</button></form>';
+    document.body.appendChild(box);
+    const $=s=>box.querySelector(s);
+    async function go(signUp){
+      const c={email:$('#s-mail').value.trim(),password:$('#s-pass').value};
+      if(!c.email||c.password.length<6){$('.err').textContent='Enter your email and a password of 6 or more characters.';return;}
+      $('.err').textContent='Please wait…';
+      const {data,error}=signUp?await db.auth.signUp({...c,options:{emailRedirectTo:location.origin+location.pathname}}):await db.auth.signInWithPassword(c);
+      if(box)$('.err').textContent=error?error.message:data.session?'':'Check your email, confirm your account, then log in.';
+    }
+    $('form').onsubmit=e=>{e.preventDefault();go(false);};
+    $('[data-new]').onclick=()=>go(true);
+  }
+  db.auth.onAuthStateChange((ev,session)=>{
+    uid=session?session.user.id:null;
+    if(session){if(box){box.remove();box=null;}setTimeout(sync,0);}else if(!stopped)loginScreen();
+  });
+
+  /* Sign out and Erase must also act on the account */
+  document.addEventListener('click',async e=>{
+    const out=e.target.closest('[data-out]'),erase=e.target.closest('#erase');
+    if(!uid||(!out&&!(erase&&erase.textContent.startsWith('Tap again'))))return;
+    e.stopPropagation();e.preventDefault();
+    if(out){
+      if(busy)await busy;
+      if(!await sync()||hash(snap())!==meta().hash){toast('Could not save. Check your internet and try again.');return;}
+      stopped=true;
+    }else{
+      stopped=true;if(busy)await busy;
+      const {error}=await db.from('user_data').delete().eq('user_id',uid);
+      if(error){stopped=false;toast('Could not erase. Check your internet and try again.');return;}
+    }
+    await db.auth.signOut({scope:'local'});clear();location.reload();
+  },true);
 })();
 </script>
 </body>
