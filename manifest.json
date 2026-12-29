@@ -1,0 +1,11 @@
+{
+  "name": "Fuelio",
+  "short_name": "Fuelio",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#000000",
+  "theme_color": "#000000",
+  "icons": [
+    { "src": "fuelio-logo.png?v=4", "sizes": "1024x1024", "type": "image/png", "purpose": "any" }
+  ]
+}
