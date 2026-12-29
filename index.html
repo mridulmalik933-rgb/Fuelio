@@ -10512,7 +10512,7 @@ renderResults=function(){
   '<label for="g-found">Where did you find this app?</label><select id="g-found">'+opts(['A friend','Instagram','YouTube','Google search','School or college','Somewhere else'])+'</select>'+
   '<label for="g-focus">What do you want to focus on with your food?</label><select id="g-focus">'+opts(['Eating balanced meals','More protein','Saving money','Learning to cook','Just tracking'])+'</select>'+
   '<fieldset><legend>What do you usually eat?</legend>'+['Vegetarian','Eggs','Chicken or meat','Fish','Vegan'].map(x=>'<label><input type="checkbox" value="'+x+'">'+x+'</label>').join('')+'</fieldset>'+
-  '<p class="err" role="alert"></p><button type="submit">Continue</button><p>Your answers are saved to your Fuelio account.</p></form>';
+  '<p class="err" role="alert"></p><button type="submit">Continue</button><p>Your answers are saved only in this browser.</p></form>';
   const others=[...document.body.children].filter(e=>!/^(SCRIPT|STYLE)$/.test(e.tagName));
   others.forEach(e=>e.inert=true);document.body.appendChild(gate);
   const prevOverflow=document.body.style.overflow;document.body.style.overflow='hidden';
@@ -10744,6 +10744,53 @@ renderResults=function(){
     }
     await db.auth.signOut({scope:'local'});clear();location.reload();
   },true);
+})();
+</script>
+<script>
+/* Restore diary from an exported CSV */
+(function(){
+  const ex=document.querySelector('[onclick*="exportCsv"]');if(!ex)return;
+  const b=document.createElement('button');b.type='button';b.textContent='Import CSV';b.className=ex.className;
+  const f=document.createElement('input');f.type='file';f.accept='.csv,text/csv';f.hidden=true;
+  ex.after(b,f);b.onclick=()=>f.click();
+  function parse(t){
+    const out=[];let row=[],c='',q=false;
+    for(let i=0;i<t.length;i++){const x=t[i];
+      if(q){if(x==='"'){if(t[i+1]==='"'){c+='"';i++;}else q=false;}else c+=x;}
+      else if(x==='"')q=true;
+      else if(x===','){row.push(c);c='';}
+      else if(x==='\n'){row.push(c);out.push(row);row=[];c='';}
+      else if(x!=='\r')c+=x;}
+    if(c||row.length){row.push(c);out.push(row);}
+    return out;
+  }
+  f.onchange=()=>{
+    const file=f.files[0];f.value='';if(!file)return;
+    file.text().then(t=>{
+      const rows=parse(t.replace(/^\uFEFF/,'')),h=rows.shift()||[];
+      const at=n=>h.indexOf(n);
+      if(at('date')<0||at('food')<0||at('kcal')<0){showToast('That is not a Fuelio diary CSV.','warning');return;}
+      let list=[];try{list=JSON.parse(load(TRACKER_KEY)||'[]');}catch(e){}
+      if(!Array.isArray(list))list=[];
+      const key=m=>[m.date,m.time,m.name,+m.grams||0,+m.calories||0].join('|');
+      /* count copies, so a dish logged twice in one minute is restored twice */
+      const have={};list.forEach(m=>{have[key(m)]=(have[key(m)]||0)+1;});
+      let added=0;
+      rows.forEach((r,i)=>{
+        const v=n=>String(r[at(n)]??'').replace(/^'(?=[=+\-@])/,''),num=n=>Number(v(n))||0;
+        const d=v('date').match(/^(\d{4})-(\d\d)-(\d\d)$/);if(!d||!v('food'))return;
+        const tm=v('time').match(/(\d+):(\d+)\s*([ap])?/i);let hr=12,mi=0;
+        if(tm){hr=+tm[1];mi=+tm[2];if(tm[3])hr=hr%12+(tm[3].toLowerCase()==='p'?12:0);}
+        const m={id:new Date(+d[1],d[2]-1,+d[3],hr,mi).getTime()+i,date:v('date'),time:v('time'),meal:v('meal'),name:v('food'),grams:num('grams'),calories:num('kcal'),protein:num('protein_g'),carbs:num('carbs_g'),fat:num('fat_g'),fiber:num('fiber_g')};
+        if(have[key(m)]>0){have[key(m)]--;return;}
+        list.push(m);added++;
+      });
+      list.sort((a,b)=>b.id-a.id);
+      store(TRACKER_KEY,JSON.stringify(list));
+      renderTracker();updateTrackerBadges();
+      showToast(added?'Restored '+added+' meals.':'Those meals are already in your diary.','success');
+    }).catch(()=>showToast('Could not read that file.','warning'));
+  };
 })();
 </script>
 </body>
