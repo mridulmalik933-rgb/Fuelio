@@ -10502,6 +10502,7 @@ renderResults=function(){
   const KEY='fuelio2-user';
   /* Paste your Google OAuth Web client ID between the quotes to turn on real Gmail verification */
   const CID='';
+  const SHOW_WELCOME=false; if(!SHOW_WELCOME)return; /* set to true to bring the welcome form back */
   try{const u=JSON.parse(localStorage.getItem(KEY));if(u&&u.email&&(!CID||u.verified))return;}catch(e){}
   const gate=document.createElement('div');gate.id='gate';gate.setAttribute('role','dialog');gate.setAttribute('aria-modal','true');
   const opts=a=>'<option value="">Choose one</option>'+a.map(x=>'<option>'+x+'</option>').join('');
@@ -10668,6 +10669,7 @@ renderResults=function(){
 (function(){
   if(!window.supabase)return; /* offline: app keeps working on this device */
   const db=window.supabase.createClient('https://aimlbtmruhderuajysog.supabase.co','sb_publishable_yves7RdJ0-dWJtxIpjml3A__iOZTsE5');
+  window.fuelioDb=db;
   const META='sb_sync';
   const keys=()=>Object.keys(localStorage).filter(k=>/^fuelio/.test(k)&&k!=='fuelio2_photos_v1').sort();
   const snap=()=>{const o={};keys().forEach(k=>o[k]=localStorage.getItem(k));return o;};
@@ -10677,6 +10679,14 @@ renderResults=function(){
   const toast=m=>{if(window.showToast)window.showToast(m,'warning');};
   let uid=null,ready=false,busy=null,stopped=false;
 
+  function merge(next,local){
+    const j=(v,d)=>{try{return JSON.parse(v)||d;}catch(e){return d;}};
+    const D='fuelio2_daily_meals_v1',W='fuelio2_water_v1',B='fuelio2_badges_v1';
+    if(local[D]){const by=new Map();j(next[D],[]).concat(j(local[D],[])).forEach(x=>by.set(x.id,x));next[D]=JSON.stringify([...by.values()].sort((x,y)=>y.id-x.id));}
+    if(local[W]){const o=j(next[W],{});Object.entries(j(local[W],{})).forEach(([d,n])=>o[d]=Math.max(o[d]||0,n));next[W]=JSON.stringify(o);}
+    if(local[B])next[B]=JSON.stringify(Object.assign(j(local[B],{}),j(next[B],{})));
+  }
+  window.addEventListener('online',()=>sync());
   async function run(){
     let m=meta();
     if(m.uid&&m.uid!==uid){clear();location.reload();return false;}
@@ -10684,8 +10694,10 @@ renderResults=function(){
     if(error)throw error;
     if(stopped)return false;
     if(row&&row.updated_at!==m.at){
-      const changed=hash(snap())!==hash(row.data);
-      if(changed){keys().forEach(k=>localStorage.removeItem(k));Object.entries(row.data).forEach(([k,v])=>localStorage.setItem(k,v));}
+      const local0=snap(),next=Object.assign({},row.data);
+      if(m.uid===uid&&m.hash&&hash(local0)!==m.hash)merge(next,local0);
+      const changed=hash(local0)!==hash(next);
+      if(changed){keys().forEach(k=>localStorage.removeItem(k));Object.entries(next).forEach(([k,v])=>localStorage.setItem(k,v));}
       localStorage.setItem(META,JSON.stringify({uid,at:row.updated_at,hash:hash(row.data)}));
       if(changed){stopped=true;location.reload();}
     }else{
@@ -10708,7 +10720,8 @@ renderResults=function(){
 
   let box=null;
   function loginScreen(){
-    if(box)return;
+    const SHOW_LOGIN=true; /* set to true to bring the login screen back */
+    if(!SHOW_LOGIN||box)return;
     box=document.createElement('div');box.id='gate';box.style.zIndex='2147483647';
     box.innerHTML='<form novalidate><h2>Log in to Fuelio</h2><p>Your data is saved to your account.</p><label for="s-mail">Email</label><input id="s-mail" type="email" autocomplete="email"><label for="s-pass">Password (6+ characters)</label><input id="s-pass" type="password" autocomplete="current-password" style="width:100%;padding:11px 12px;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff;color:#0f172a;font-size:16px"><p class="err" role="alert"></p><button type="submit">Log in</button><button type="button" data-new>Create account</button></form>';
     document.body.appendChild(box);
@@ -10721,10 +10734,12 @@ renderResults=function(){
       if(box)$('.err').textContent=error?error.message:data.session?'':'Check your email, confirm your account, then log in.';
     }
     $('form').onsubmit=e=>{e.preventDefault();go(false);};
-    $('[data-new]').onclick=()=>go(true);
+    $('[data-new]').onclick=()=>window.fuelioCreate(db,box);
   }
   db.auth.onAuthStateChange((ev,session)=>{
     uid=session?session.user.id:null;
+    const prof=session&&session.user.user_metadata&&session.user.user_metadata.profile;
+    if(prof&&!localStorage.getItem('fuelio2_profile_v1'))localStorage.setItem('fuelio2_profile_v1',JSON.stringify(prof));
     if(session){if(box){box.remove();box=null;}setTimeout(sync,0);}else if(!stopped)loginScreen();
   });
 
@@ -10792,6 +10807,191 @@ renderResults=function(){
     }).catch(()=>showToast('Could not read that file.','warning'));
   };
 })();
+</script>
+<style>
+#fx-habits .r{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin:12px 0}
+#fx-habits b{display:block;font-size:1.6rem}#fx-habits small{font-size:11px;opacity:.75}
+#fx-habits ul{display:flex;flex-wrap:wrap;gap:6px}#fx-habits li{font-size:12px;padding:5px 10px;border:1px solid currentColor;border-radius:99px;opacity:.5}
+#fx-habits li.on{opacity:1;font-weight:700}
+.fx-act{font-size:12px;font-weight:700;padding:8px;min-height:36px;text-decoration:underline}
+</style>
+<script>
+/* Fuelio habits: streaks, badges, edit and repeat a meal */
+(function(){
+  const D='fuelio2_daily_meals_v1',W='fuelio2_water_v1',B='fuelio2_badges_v1';
+  const get=(k,d)=>{try{return JSON.parse(load(k))||d;}catch(e){return d;}};
+  const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  function streak(set){const d=new Date();if(!set.has(key(d)))d.setDate(d.getDate()-1);let n=0;while(set.has(key(d))){n++;d.setDate(d.getDate()-1);}return n;}
+  function habits(){
+    const view=document.getElementById('view-tracker');if(!view)return;
+    const meals=get(D,[]),water=get(W,{});
+    const md=new Set(meals.map(m=>m.date||key(new Date(m.id)))),wd=new Set(Object.keys(water).filter(k=>water[k]>0));
+    const m=streak(md),w=streak(wd),h=streak(new Set([...md].filter(x=>wd.has(x))));
+    const got=get(B,{}),before=JSON.stringify(got);
+    const list=[['First meal',meals.length>0],['7-day meal streak',m>=7],['Hydration hero: 7 days',w>=7],['Food explorer: 15 foods',new Set(meals.map(x=>x.name)).size>=15],['30-day habit builder',h>=30]];
+    list.forEach(([n,ok])=>{if(ok&&!got[n])got[n]=key(new Date());});
+    if(JSON.stringify(got)!==before)store(B,JSON.stringify(got));
+    let box=document.getElementById('fx-habits');
+    if(!box){box=document.createElement('div');box.id='fx-habits';box.className='bg-white/90 dark:bg-slate-900/90 glass-card rounded-3xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-sm mb-6 text-slate-800 dark:text-slate-100';view.prepend(box);}
+    box.innerHTML='<h3 class="text-sm font-bold">Your streaks</h3><div class="r">'+[[m,'days of meals'],[w,'days of water'],[h,'days of both']].map(x=>'<div><b>'+x[0]+'</b><small>'+x[1]+'</small></div>').join('')+'</div><ul>'+list.map(([n])=>'<li class="'+(got[n]?'on':'')+'">'+(got[n]?'✓ ':'')+n+'</li>').join('')+'</ul>';
+  }
+  function buttons(){
+    document.querySelectorAll('#tracker-list [onclick^="deleteMeal("]').forEach(del=>{
+      if(del.parentNode.querySelector('.fx-act'))return;
+      const id=Number(del.getAttribute('onclick').match(/\d+/)[0]);
+      [['Edit',edit],['Repeat',repeat]].forEach(([t,f])=>{const b=document.createElement('button');b.type='button';b.className='fx-act';b.textContent=t;b.onclick=()=>f(id);del.before(b);});
+    });
+  }
+  function done(list,msg){saveToday(list);renderTracker();updateTrackerBadges();showToast(msg,'success');}
+  function edit(id){
+    const list=getMeals(),x=list.find(m=>m.id===id);if(!x)return;
+    const a=prompt('How much did you eat, compared with what is logged? 1 = same, 0.5 = half, 2 = double','1');
+    if(a===null)return;const n=Number(a);
+    if(!(n>0&&n<=10)){showToast('Enter a number above 0, up to 10.','warning');return;}
+    ['grams','calories','protein','carbs','fat','fiber'].forEach(k=>{if(x[k])x[k]=+(x[k]*n).toFixed(k==='grams'||k==='calories'?0:1);});
+    done(list,'Portion updated.');
+  }
+  function repeat(id){
+    const list=getMeals(),x=list.find(m=>m.id===id);if(!x)return;
+    list.unshift(Object.assign({},x,{id:Date.now(),time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}));
+    done(list,'Logged again.');
+  }
+  const prev=renderTracker;
+  renderTracker=function(){prev.apply(this,arguments);habits();buttons();};
+  renderTracker();
+})();
+</script>
+<style>
+#ai-open{position:fixed;right:16px;bottom:calc(88px + env(safe-area-inset-bottom,0px));z-index:9000;padding:13px 18px;border-radius:99px;background:rgb(var(--a-600));color:rgb(var(--on-a));font-weight:800;box-shadow:0 8px 24px #0004}
+#ai{position:fixed;inset:0;z-index:9500;display:flex;flex-direction:column;background:rgb(var(--bgL));color:#0f172a;padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px)}
+#ai[hidden]{display:none}#ai header{display:flex;gap:8px;align-items:center;padding:14px 16px;background:rgb(var(--a-600));color:rgb(var(--on-a))}
+#ai header div{flex:1}#ai header b{font-size:18px}#ai header small{display:block;font-size:11px;opacity:.8}#ai header button{padding:8px;font-weight:700}
+#ai-log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px;width:100%;max-width:700px;margin:auto}
+#ai-log p{white-space:pre-wrap;padding:11px 14px;border-radius:16px;background:#fff;max-width:85%;align-self:flex-start}
+#ai-log p.me{background:rgb(var(--a-100));align-self:flex-end}
+#ai-log button{padding:9px 14px;margin:8px 8px 0 0;border-radius:10px;background:rgb(var(--a-600));color:rgb(var(--on-a));font-weight:700}
+#ai-chips{align-self:flex-start}
+#ai form{display:flex;gap:8px;padding:12px;width:100%;max-width:700px;margin:auto}
+#ai input{flex:1;min-width:0;padding:12px;border-radius:14px;border:1px solid rgb(var(--a-300));font-size:16px;background:#fff;color:#0f172a}
+#ai form button{padding:0 18px;border-radius:14px;background:rgb(var(--a-600));color:rgb(var(--on-a));font-weight:800}
+@media (min-width:768px){#ai-open{bottom:24px}}
+html.dark #ai{background:rgb(var(--bg0));color:#f1f5f9}
+html.dark #ai-log p,html.dark #ai input{background:rgb(var(--n-800));color:#f1f5f9}
+html.dark #ai-log p.me{background:rgb(var(--a-800))}
+</style>
+<button type="button" id="ai-open">✦ FUELIO AI</button>
+<div id="ai" role="dialog" aria-label="FUELIO AI" hidden>
+<header><div><b>FUELIO AI</b><small>Your food. Your goals. Your intelligent companion.</small></div><button type="button" id="ai-new">New chat</button><button type="button" id="ai-close">Close</button></header>
+<div id="ai-log" aria-live="polite"></div>
+<form><input aria-label="Message" placeholder="Ask about food, meals or groceries" maxlength="1000"><button>Send</button></form>
+</div>
+<script>
+/* FUELIO AI chat. Replies come from Claude through the fuelio-ai Edge Function. */
+(function(){
+  const URL_AI='https://aimlbtmruhderuajysog.supabase.co/functions/v1/fuelio-ai';
+  const q=s=>document.querySelector(s),panel=q('#ai'),log=q('#ai-log'),input=panel.querySelector('input'),form=panel.querySelector('form');
+  let chat=[],busy=false,session=0;
+  function bubble(text,me){const p=document.createElement('p');if(me)p.className='me';p.textContent=text;log.append(p);log.scrollTop=log.scrollHeight;return p;}
+  function button(parent,label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=fn;parent.append(b);}
+  function reset(){
+    session++;chat=[];busy=false;log.innerHTML='';
+    bubble('Hey! I’m your FUELIO AI. What would you like to work on today?');
+    const c=document.createElement('div');c.id='ai-chips';log.append(c);
+    ['Plan my meals today','Analyse my nutrition','What should I cook tonight?','Make a weekly grocery list'].forEach(t=>button(c,t,()=>send(t)));
+  }
+  function context(){
+    const read=k=>{try{return JSON.parse(load(k))||{};}catch(e){return {};}};
+    const all=Array.isArray(read('fuelio2_daily_meals_v1'))?read('fuelio2_daily_meals_v1'):[];
+    return {profile:read('fuelio2_profile_v1'),today:new Date().toDateString(),goals:getGoals(),todaysMeals:getMeals(),recentMeals:all.slice(0,30).map(m=>({date:m.date,name:m.name,calories:m.calories,protein:m.protein})),waterGlassesByDate:read('fuelio2_water_v1')};
+  }
+  function confirmTool(t){
+    const a=t.input||{};
+    return new Promise(res=>{
+      const meal=t.name==='add_meal',n=v=>Math.max(0,Math.min(5000,Number(v)||0));
+      const card=bubble(meal?'Add to '+a.meal+': '+a.name+'\nAbout '+n(a.calories)+' kcal, '+n(a.protein)+' g protein (AI estimate)':'Add '+a.glasses+' glass(es) of water?');
+      const end=(msg,err)=>{card.querySelectorAll('button').forEach(b=>b.remove());card.append('\n'+msg);res({type:'tool_result',tool_use_id:t.id,content:msg,is_error:!!err});};
+      button(card,'Confirm',()=>{
+        try{
+          if(meal){const list=getMeals();list.unshift({id:Date.now(),name:String(a.name).slice(0,60),meal:a.meal,grams:n(a.grams),calories:Math.round(n(a.calories)),protein:n(a.protein),carbs:n(a.carbs),fat:n(a.fat),fiber:0,time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})});saveToday(list);renderTracker();updateTrackerBadges();}
+          else waterAdd(Math.max(1,Math.min(4,Math.round(n(a.glasses)))));
+          end('Saved in your tracker.');
+        }catch(e){end('Could not save.',true);}
+      });
+      button(card,'Cancel',()=>end('Cancelled by the user.'));
+    });
+  }
+  async function run(){
+    busy=true;const mine=session,wait=bubble('Thinking…');
+    try{
+      const signed=window.fuelioDb&&(await window.fuelioDb.auth.getSession()).data.session;
+      let code=signed?'-':localStorage.getItem('ai_code');
+      if(!code){code=(prompt('Enter your FUELIO AI test code')||'').trim();localStorage.setItem('ai_code',code);}
+      const ses=window.fuelioDb?(await window.fuelioDb.auth.getSession()).data.session:null;
+      const r=await fetch(URL_AI,{method:'POST',headers:{'content-type':'application/json',...(ses?{authorization:'Bearer '+ses.access_token}:{'x-fuelio-code':code})},body:JSON.stringify({messages:chat,context:context()})});
+      const d=await r.json().catch(()=>({}));
+      if(mine!==session)return;
+      if(r.status===401)localStorage.removeItem('ai_code');
+      if(!r.ok||!d.content)throw new Error(d.error||'FUELIO AI is not set up yet.');
+      wait.remove();chat.push({role:'assistant',content:d.content});
+      const text=d.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');if(text)bubble(text);
+      const calls=d.content.filter(b=>b.type==='tool_use');
+      if(calls.length&&d.stop_reason==='tool_use'){
+        const results=[];for(const t of calls)results.push(await confirmTool(t));
+        if(mine!==session)return;
+        chat.push({role:'user',content:results});return run();
+      }
+      if(!text||d.stop_reason==='max_tokens')bubble('The reply was cut short. Please ask again in a smaller step.');
+      busy=false;
+    }catch(e){
+      if(mine!==session)return;
+      busy=false;wait.textContent=/load failed|failed to fetch|networkerror/i.test(e.message)?'Could not reach the AI server. The fuelio-ai function may not be deployed yet, or this preview is blocking the connection. ':e.message;
+      button(wait,'Retry',()=>{if(!busy){wait.remove();run();}});
+    }
+  }
+  function send(t){
+    if(busy||!t.trim())return;
+    if(chat.length>20)reset();
+    q('#ai-chips')?.remove();bubble(t,true);chat.push({role:'user',content:t});input.value='';run();
+  }
+  form.onsubmit=e=>{e.preventDefault();send(input.value);};
+  q('#ai-open').onclick=()=>{panel.hidden=false;input.focus();};
+  q('#ai-close').onclick=()=>{panel.hidden=true;};
+  q('#ai-new').onclick=reset;
+  reset();
+})();
+</script>
+<style>
+#gate input[type=password],#gate input[type=number]{width:100%;padding:11px 12px;border:1px solid #bfdbfe;border-radius:12px;background:#f8fbff;color:#0f172a;font-size:16px}
+#gate h3{margin:22px 0 0;font-size:16px;font-weight:800}
+</style>
+<script>
+/* Create account with a detailed profile */
+window.fuelioCreate=function(db,box){
+  const L=(t,h)=>'<label>'+t+h+'</label>';
+  const inp=(n,type,extra)=>'<input name="'+n+'" type="'+type+'" '+(extra||'')+'>';
+  const num=(n,min,max,req)=>inp(n,'number','inputmode="decimal" step="any" min="'+min+'" max="'+max+'"'+(req?' required':''));
+  const sel=(n,list,req)=>'<select name="'+n+'"'+(req?' required':'')+'><option value="">Choose one</option>'+list.map(x=>'<option>'+x+'</option>').join('')+'</select>';
+  const f=document.createElement('form');
+  f.innerHTML='<h2>Create your Fuelio account</h2><p>Questions marked optional can be skipped.</p>'+
+  '<h3>Account</h3>'+L('Email',inp('email','email','required autocomplete="email"'))+L('Password (6+ characters)',inp('password','password','required minlength="6" autocomplete="new-password"'))+
+  '<h3>About you</h3>'+L('Your name',inp('name','text','required'))+L('Age',num('age',13,100,1))+L('Gender (optional)',sel('gender',['Female','Male','Other','Prefer not to say']))+L('Height (cm)',num('height',100,230,1))+L('Weight (kg)',num('weight',25,300,1))+L('Target weight in kg (optional, 18+)',num('target',25,300))+
+  '<h3>Lifestyle</h3>'+L('How active are you?',sel('activity',['Mostly sitting','Lightly active','Moderately active','Very active'],1))+L('Hours of sleep (optional)',num('sleep',0,16))+L('Glasses of water a day (optional)',num('water',0,20))+L('Meals a day (optional)',num('meals',1,8))+L('Exercise you do (optional)',inp('exercise','text'))+
+  '<h3>Food</h3>'+L('Diet',sel('diet',['Vegetarian','Eggetarian','Non-vegetarian','Vegan','Jain'],1))+L('Allergies (write none if you have none)',inp('allergies','text','required'))+L('Foods you dislike (optional)',inp('dislikes','text'))+L('Favourite cuisine (optional)',inp('cuisine','text'))+L('Cooking time per meal (optional)',sel('cooktime',['Under 15 minutes','15 to 30 minutes','Over 30 minutes']))+L('Daily food budget in ₹ (optional)',num('budget',0,100000))+
+  '<h3>Goals</h3>'+L('Main goal',sel('goal',['Eat balanced meals','Maintain weight','Lose weight','Gain weight','Build muscle','Save money'],1))+L('Health conditions to keep in mind (optional)',inp('health','text'))+
+  '<p class="err" role="alert"></p><button type="submit">Create account</button><button type="button" data-back>I already have an account</button>';
+  const old=box.querySelector('form');old.style.display='none';box.appendChild(f);box.scrollTop=0;
+  const err=f.querySelector('.err'),send=f.querySelector('[type=submit]');
+  f.querySelector('[data-back]').onclick=()=>{f.remove();old.style.display='';};
+  f.onsubmit=async e=>{
+    e.preventDefault();
+    const a=Object.fromEntries(new FormData(f)),email=a.email.trim(),password=a.password;delete a.email;delete a.password;
+    if(+a.age<18){delete a.target;if(a.goal==='Lose weight'){err.textContent='Under 18, please choose another goal. A doctor can guide you on weight.';return;}}
+    send.disabled=true;err.textContent='Please wait…';
+    const {data,error}=await db.auth.signUp({email,password,options:{emailRedirectTo:location.origin+location.pathname,data:{profile:a}}});
+    send.disabled=false;
+    if(error)err.textContent=error.message;else if(!data.session)err.textContent='Check your email, confirm your account, then log in.';
+  };
+};
 </script>
 </body>
 </html>
